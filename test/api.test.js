@@ -349,7 +349,9 @@ test('seated tiers expose a seat map with temporary holds that block other users
   const initial = await req(`/api/events/${event.id}/seats?holder=alice-session`);
   assert.equal(initial.status, 200);
   assert.equal(initial.data.seatMap.seated, true);
-  const seats = initial.data.seatMap.tiers[0].seats;
+  const rows = initial.data.seatMap.tiers[0].rows;
+  const seats = rows.flatMap((r) => r.seats);
+  assert.equal(rows.length, 3);
   assert.equal(seats.length, 12);
   const seatA1 = seats.find((s) => s.label === 'A1');
   const seatA2 = seats.find((s) => s.label === 'A2');
@@ -367,13 +369,13 @@ test('seated tiers expose a seat map with temporary holds that block other users
 
   // Bob sees A1 as held and cannot hold it.
   const bobView = await req(`/api/events/${event.id}/seats?holder=bob-session`);
-  assert.equal(bobView.data.seatMap.tiers[0].seats.find((s) => s.id === seatA1.id).status, 'held');
+  assert.equal(bobView.data.seatMap.tiers[0].rows.flatMap((r) => r.seats).find((s) => s.id === seatA1.id).status, 'held');
   const conflict = await req(`/api/events/${event.id}/seats/hold`, {
     method: 'POST',
     body: { holder: 'bob-session', seatIds: [seatA1.id] },
   });
   assert.equal(conflict.status, 409);
-  assert.equal(conflict.data.code, 'seat_taken');
+  assert.equal(conflict.data.code, 'seat_unavailable');
 
   // Bob cannot release Alice's hold.
   await req(`/api/events/${event.id}/seats/release`, {
@@ -381,7 +383,7 @@ test('seated tiers expose a seat map with temporary holds that block other users
     body: { holder: 'bob-session', seatIds: [seatA1.id] },
   });
   const afterBobRelease = await req(`/api/events/${event.id}/seats?holder=alice-session`);
-  assert.equal(afterBobRelease.data.seatMap.tiers[0].seats.find((s) => s.id === seatA1.id).status, 'mine');
+  assert.equal(afterBobRelease.data.seatMap.tiers[0].rows.flatMap((r) => r.seats).find((s) => s.id === seatA1.id).status, 'mine');
 
   // Booking without an active hold is rejected.
   const noHold = await req(`/api/events/${event.id}/bookings`, {
@@ -417,7 +419,7 @@ test('seated tiers expose a seat map with temporary holds that block other users
   assert.equal(booked.data.booking.total, 250);
 
   const soldView = await req(`/api/events/${event.id}/seats?holder=bob-session`);
-  assert.equal(soldView.data.seatMap.tiers[0].seats.find((s) => s.id === seatA1.id).status, 'sold');
+  assert.equal(soldView.data.seatMap.tiers[0].rows.flatMap((r) => r.seats).find((s) => s.id === seatA1.id).status, 'sold');
 
   // Alice holds A2 then explicitly releases it so Bob can take it.
   await req(`/api/events/${event.id}/seats/hold`, {
