@@ -28,7 +28,7 @@ export function tokenMatches(ticket, code) {
 }
 
 function emptyDb() {
-  return { events: [], bookings: [], tickets: [], meta: { seeded: false } };
+  return { events: [], bookings: [], tickets: [], seatHolds: [], meta: { seeded: false } };
 }
 
 function seed() {
@@ -52,8 +52,8 @@ function seed() {
       createdAt: now.toISOString(),
       updatedAt: now.toISOString(),
       tiers: [
-        { id: 'tier_1', name: 'General Admission', price: 799, quantity: 200 },
-        { id: 'tier_2', name: 'Front Row', price: 2499, quantity: 40 },
+        { id: 'tier_1', name: 'General Admission', price: 799, quantity: 200, seating: { rows: 10, seatsPerRow: 20 } },
+        { id: 'tier_2', name: 'Front Row', price: 2499, quantity: 40, seating: { rows: 4, seatsPerRow: 10 } },
       ],
     },
     {
@@ -87,6 +87,17 @@ export function readDb() {
     cache.events ||= [];
     cache.bookings ||= [];
     cache.tickets ||= [];
+    cache.seatHolds ||= [];
+    // Migrate the seeded concert to a seated layout if it predates seating support.
+    const concert = cache.events.find((e) => e.id === 'evt_concert');
+    if (concert && concert.tiers?.some((t) => t.seating === undefined)) {
+      for (const tier of concert.tiers) {
+        if (tier.seating !== undefined) continue;
+        if (tier.id === 'tier_1' && Number(tier.quantity) === 200) tier.seating = { rows: 10, seatsPerRow: 20 };
+        else if (tier.id === 'tier_2' && Number(tier.quantity) === 40) tier.seating = { rows: 4, seatsPerRow: 10 };
+        else tier.seating = null;
+      }
+    }
   } catch {
     cache = fs.existsSync(DB_FILE) ? emptyDb() : seed();
     writeDb(cache);
