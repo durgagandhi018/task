@@ -4,6 +4,14 @@ import fs from 'node:fs';
 import crypto from 'node:crypto';
 import QRCode from 'qrcode';
 import { readDb, mutate, newId, uniqueToken, normalizeCode, tokenMatches } from './db.js';
+import {
+  getPaymentConfig,
+  methodById,
+  verifyPaymentSignature,
+  createRazorpayOrder,
+  fetchRazorpayPayment,
+  REQUIRED_PAYMENT_ENV,
+} from './payments.js';
 
 export const ADMIN_PASSCODE = process.env.ADMIN_PASSCODE || 'admin123';
 
@@ -164,12 +172,49 @@ async function serializeBooking(db, booking) {
     email: booking.email,
     quantity: booking.quantity,
     total: booking.total,
+    total: booking.total,
+    payment:
+      booking.payment ||
+      { status: booking.total === 0 ? 'free' : 'pay_at_venue', provider: null, methodId: null, methodLabel: null },
     createdAt: booking.createdAt,
     event: event
       ? { id: event.id, title: event.title, category: event.category, venue: event.venue, date: event.date, theme: event.theme }
       : null,
     tickets: await Promise.all(tickets.map((t) => serializeTicket(db, t))),
   };
+}
+
+function createBookingRecord(db, event, tier, { name, email, quantity, payment }) {
+  const now = new Date().toISOString();
+  let ref = makeRef();
+  while (db.bookings.some((b) => b.ref === ref)) ref = makeRef();
+  const booking = {
+    id: newId('bkg'),
+    ref,
+    eventId: event.id,
+    name,
+    email,
+    tierId: tier.id,
+    quantity,
+    total: Math.round(tier.price * quantity * 100) / 100,
+    payment,
+    createdAt: now,
+  };
+  db.bookings.push(booking);
+  for (let i = 0; i < quantity; i += 1) {
+    db.tickets.push({
+      id: newId('tkt'),
+      token: uniqueToken(db),
+      bookingId: booking.id,
+      eventId: event.id,
+      tierId: tier.id,
+      holder: name,
+      createdAt: now,
+      scannedAt: null,
+      scannedBy: null,
+    });
+  }
+  return booking;
 }
 
 function makeRef() {
@@ -217,6 +262,7 @@ export function createApp() {
     if (!Number.isInteger(quantity) || quantity < 1 || quantity > 10) errors.push('Quantity must be between 1 and 10');
     if (errors.length) return res.status(400).json({ error: errors.join('. ') });
 
+    const gatewayConfigured = getPaymentConfig().configured;
     const result = mutate((db) => {
       const event = db.events.find((e) => e.id === req.params.id);
       if (!event) return { status: 404, error: 'Event not found' };
@@ -229,38 +275,31 @@ export function createApp() {
           error: remaining === 0 ? `"${tier.name}" is sold out` : `Only ${remaining} ticket(s) left for "${tier.name}"`,
         };
       }
-      const now = new Date().toISOString();
-      let ref = makeRef();
-      while (db.bookings.some((b) => b.ref === ref)) ref = makeRef();
-      const booking = {
-        id: newId('bkg'),
-        ref,
-        eventId: event.id,
-        name,
-        email,
-        tierId: tier.id,
-        quantity,
-        total: Math.round(tier.price * quantity * 100) / 100,
-        createdAt: now,
-      };
-      db.bookings.push(booking);
-      for (let i = 0; i < quantity; i += 1) {
-        db.tickets.push({
-          id: newId('tkt'),
-          token: uniqueToken(db),
-          bookingId: booking.id,
-          eventId: event.id,
-          tierId: tier.id,
-          holder: name,
-          createdAt: now,
-          scannedAt: null,
-          scannedBy: null,
-        });
+      const total = Math.round(tier.price * quantity * 100) / 100;
+      let payment;
+      if (total <= 0) {
+        payment = { status: 'free', provider: null, methodId: null, methodLabel: 'Free ticket' };
+      } else if (gatewayConfigured) {
+        return {
+          status: 402,
+          code: 'payment_required',
+          error: 'Online payment is required for paid tickets. Choose Google Pay, Paytm, RuPay or card at checkout.',
+        };
+      } else {
+        const method = body.methodId ? methodById(String(body.methodId)) : null;
+        payment = {
+          status: 'pay_at_venue',
+          provider: null,
+          methodId: method ? method.id : null,
+          methodLabel: method ? method.label : null,
+          note: 'Online payment is not enabled yet — pay at the venue counter.',
+        };
       }
+      const booking = createBookingRecord(db, event, tier, { name, email, quantity, payment });
       return { status: 201, booking };
     });
 
-    if (result.error) return res.status(result.status).json({ error: result.error });
+    if (result.error) return res.status(result.status).json({ error: result.error, ...(result.code ? { code: result.code } : {}) });
     const db = readDb();
     res.status(201).json({ booking: await serializeBooking(db, result.booking) });
   });
