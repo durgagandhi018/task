@@ -52,8 +52,8 @@ function seed() {
       createdAt: now.toISOString(),
       updatedAt: now.toISOString(),
       tiers: [
-        { id: 'tier_1', name: 'General Admission', price: 45, quantity: 200 },
-        { id: 'tier_2', name: 'Front Row', price: 120, quantity: 40 },
+        { id: 'tier_1', name: 'General Admission', price: 799, quantity: 200 },
+        { id: 'tier_2', name: 'Front Row', price: 2499, quantity: 40 },
       ],
     },
     {
@@ -68,8 +68,8 @@ function seed() {
       createdAt: now.toISOString(),
       updatedAt: now.toISOString(),
       tiers: [
-        { id: 'tier_1', name: 'Standard', price: 14, quantity: 150 },
-        { id: 'tier_2', name: 'Recliner Plus', price: 26, quantity: 40 },
+        { id: 'tier_1', name: 'Standard', price: 249, quantity: 150 },
+        { id: 'tier_2', name: 'Recliner Plus', price: 599, quantity: 40 },
       ],
     },
   ];
