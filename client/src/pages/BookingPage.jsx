@@ -1,3 +1,7 @@
+import { useEffect, useState } from 'react';
+import { Link, useParams } from 'react-router-dom';
+import { api, fmtDate, fmtMoney } from '../api.js';
+
 function paymentLine(booking) {
   const p = booking.payment || {};
   if (p.status === 'paid') {
@@ -8,10 +12,6 @@ function paymentLine(booking) {
   }
   return 'Free tickets — no payment needed.';
 }
-
-import { useEffect, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
-import { api, fmtDate, fmtMoney } from '../api.js';
 
 export default function BookingPage() {
   const { ref } = useParams();
