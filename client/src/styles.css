@@ -177,6 +177,13 @@ textarea { resize: vertical; }
 .qty button { width: 40px; height: 40px; border-radius: 10px; border: 1px solid var(--line); background: rgba(255, 255, 255, 0.06); color: var(--text); font-size: 1.1rem; cursor: pointer; }
 .qty input { text-align: center; }
 .total-row { display: flex; justify-content: space-between; align-items: center; padding: 12px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.pay-section { display: flex; flex-direction: column; gap: 8px; }
+.field-label { color: var(--muted); font-size: 0.88rem; font-weight: 600; }
+.pay-list { display: flex; flex-direction: column; gap: 8px; }
+.pay-option { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--line); background: rgba(255, 255, 255, 0.03); cursor: pointer; }
+.pay-option input { accent-color: var(--accent); width: 18px; height: 18px; }
+.pay-option.selected { border-color: var(--accent); background: rgba(124, 92, 255, 0.12); }
+.pay-option.disabled { opacity: 0.5; cursor: not-allowed; }
 
 /* Booking confirmation */
 .success-panel { display: flex; gap: 16px; align-items: center; margin-bottom: 18px; }

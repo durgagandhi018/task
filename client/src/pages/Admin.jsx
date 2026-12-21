@@ -20,7 +20,7 @@ const blankForm = {
   date: '',
   description: '',
   theme: 'sunset',
-  tiers: [{ name: 'General Admission', price: '25', quantity: '100' }],
+  tiers: [{ name: 'General Admission', price: '499', quantity: '100' }],
 };
 
 export default function Admin() {
@@ -112,7 +112,7 @@ export default function Admin() {
   }
 
   function addTier() {
-    setForm((f) => ({ ...f, tiers: [...f.tiers, { name: '', price: '20', quantity: '50' }] }));
+    setForm((f) => ({ ...f, tiers: [...f.tiers, { name: '', price: '299', quantity: '50' }] }));
   }
 
   function removeTier(index) {
@@ -328,11 +328,11 @@ export default function Admin() {
                   required
                 />
                 <input
-                  aria-label="Price"
+                  aria-label="Price (INR)"
                   type="number"
                   min="0"
                   step="0.01"
-                  placeholder="Price"
+                  placeholder="Price (₹)"
                   value={t.price}
                   onChange={(e) => updateTier(i, { price: e.target.value })}
                   required

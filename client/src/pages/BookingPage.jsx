@@ -1,3 +1,14 @@
+function paymentLine(booking) {
+  const p = booking.payment || {};
+  if (p.status === 'paid') {
+    return `Paid ${fmtMoney(p.amount)} online via ${p.methodLabel || 'gateway'} (${p.provider || 'razorpay'} payment ${p.paymentId}).`;
+  }
+  if (booking.total > 0) {
+    return `Payment of ${fmtMoney(booking.total)} is due at the venue counter — online payments are not enabled yet.`;
+  }
+  return 'Free tickets — no payment needed.';
+}
+
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { api, fmtDate, fmtMoney } from '../api.js';
@@ -39,6 +50,7 @@ export default function BookingPage() {
             {booking.quantity > 1 ? 's' : ''} · {fmtMoney(booking.total)} total
           </p>
           <p className="muted small">A confirmation was prepared for {booking.email}. Keep the QR passes below handy.</p>
+          <p className="muted small">{paymentLine(booking)}</p>
         </div>
       </div>
 
