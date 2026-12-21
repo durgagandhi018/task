@@ -19,6 +19,7 @@ export default function Gate() {
   const [fileError, setFileError] = useState('');
 
   const scannerRef = useRef(null);
+  const busyRef = useRef(false);
   const lastScanRef = useRef({ code: '', at: 0 });
   const hasKey = Boolean(getAdminKey());
 
@@ -32,12 +33,15 @@ export default function Gate() {
   }, [hasKey]);
 
   const submitCode = useCallback(
-    async (raw) => {
+    async (raw, opts = {}) => {
       const value = String(raw || '').trim();
       if (!value) return;
+      if (busyRef.current) return;
       const now = Date.now();
-      if (lastScanRef.current.code === value && now - lastScanRef.current.at < 2500) return;
+      // Throttle only repeated camera frames of the same code; explicit scans must always be re-validated.
+      if (opts.fromCamera && lastScanRef.current.code === value && now - lastScanRef.current.at < 3000) return;
       lastScanRef.current = { code: value, at: now };
+      busyRef.current = true;
       setBusy(true);
       setFileError('');
       try {
@@ -60,6 +64,7 @@ export default function Gate() {
         setResult(entry);
         setHistory((h) => [entry, ...h].slice(0, 12));
       } finally {
+        busyRef.current = false;
         setBusy(false);
       }
     },
@@ -95,7 +100,7 @@ export default function Gate() {
         { facingMode: 'environment' },
         { fps: 10, qrbox: { width: 220, height: 220 } },
         (decodedText) => {
-          submitCode(decodedText);
+          submitCode(decodedText, { fromCamera: true });
         },
         () => {
           /* per-frame decode misses are expected */
