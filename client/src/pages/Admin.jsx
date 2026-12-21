@@ -20,7 +20,7 @@ const blankForm = {
   date: '',
   description: '',
   theme: 'sunset',
-  tiers: [{ name: 'General Admission', price: '499', quantity: '100' }],
+  tiers: [{ name: 'General Admission', price: '499', quantity: '100', seating: { enabled: false, rows: '10', seatsPerRow: '10' } }],
 };
 
 export default function Admin() {
@@ -81,7 +81,7 @@ export default function Admin() {
   }
 
   function openCreate() {
-    setForm({ ...blankForm, tiers: blankForm.tiers.map((t) => ({ ...t })) });
+    setForm({ ...blankForm, tiers: blankForm.tiers.map((t) => ({ ...t, seating: { ...t.seating } })) });
     setEditingId(null);
     setFormError('');
     setView('form');
@@ -96,7 +96,16 @@ export default function Admin() {
       date: toLocalInput(ev.date),
       description: ev.description || '',
       theme: ev.theme || 'sunset',
-      tiers: ev.tiers.map((t) => ({ id: t.id, name: t.name, price: String(t.price), quantity: String(t.quantity), sold: t.sold })),
+      tiers: ev.tiers.map((t) => ({
+        id: t.id,
+        name: t.name,
+        price: String(t.price),
+        quantity: String(t.quantity),
+        sold: t.sold,
+        seating: t.seating
+          ? { enabled: true, rows: String(t.seating.rows), seatsPerRow: String(t.seating.seatsPerRow) }
+          : { enabled: false, rows: '10', seatsPerRow: '10' },
+      })),
     });
     setEditingId(ev.id);
     setFormError('');
@@ -112,7 +121,10 @@ export default function Admin() {
   }
 
   function addTier() {
-    setForm((f) => ({ ...f, tiers: [...f.tiers, { name: '', price: '299', quantity: '50' }] }));
+    setForm((f) => ({
+      ...f,
+      tiers: [...f.tiers, { name: '', price: '299', quantity: '50', seating: { enabled: false, rows: '10', seatsPerRow: '10' } }],
+    }));
   }
 
   function removeTier(index) {
@@ -134,7 +146,12 @@ export default function Admin() {
         id: t.id,
         name: t.name,
         price: Number(t.price),
-        quantity: Number(t.quantity),
+        quantity: t.seating?.enabled
+          ? Number(t.seating.rows) * Number(t.seating.seatsPerRow)
+          : Number(t.quantity),
+        seating: t.seating?.enabled
+          ? { rows: Number(t.seating.rows), seatsPerRow: Number(t.seating.seatsPerRow) }
+          : null,
       })),
     };
     try {
@@ -319,43 +336,94 @@ export default function Admin() {
           <h3>Ticket tiers</h3>
           <div className="tier-editor">
             {form.tiers.map((t, i) => (
-              <div key={i} className="tier-row">
-                <input
-                  aria-label="Tier name"
-                  placeholder="Tier name"
-                  value={t.name}
-                  onChange={(e) => updateTier(i, { name: e.target.value })}
-                  required
-                />
-                <input
-                  aria-label="Price (INR)"
-                  type="number"
-                  min="0"
-                  step="0.01"
-                  placeholder="Price (₹)"
-                  value={t.price}
-                  onChange={(e) => updateTier(i, { price: e.target.value })}
-                  required
-                />
-                <input
-                  aria-label="Quantity"
-                  type="number"
-                  min={t.sold ? 1 : 1}
-                  step="1"
-                  placeholder="Quantity"
-                  value={t.quantity}
-                  onChange={(e) => updateTier(i, { quantity: e.target.value })}
-                  required
-                />
-                <button
-                  className="btn danger small"
-                  type="button"
-                  onClick={() => removeTier(i)}
-                  disabled={form.tiers.length === 1 || t.sold > 0}
-                  title={t.sold > 0 ? 'Tickets already sold for this tier' : 'Remove tier'}
-                >
-                  ✕
-                </button>
+              <div key={i} className="tier-item">
+                <div className="tier-row">
+                  <input
+                    aria-label="Tier name"
+                    placeholder="Tier name"
+                    value={t.name}
+                    onChange={(e) => updateTier(i, { name: e.target.value })}
+                    required
+                  />
+                  <input
+                    aria-label="Price (INR)"
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    placeholder="Price (₹)"
+                    value={t.price}
+                    onChange={(e) => updateTier(i, { price: e.target.value })}
+                    required
+                  />
+                  <input
+                    aria-label="Quantity"
+                    type="number"
+                    min="1"
+                    step="1"
+                    placeholder="Quantity"
+                    value={
+                      t.seating?.enabled
+                        ? String(Math.max(0, Number(t.seating.rows) || 0) * Math.max(0, Number(t.seating.seatsPerRow) || 0))
+                        : t.quantity
+                    }
+                    onChange={(e) => updateTier(i, { quantity: e.target.value })}
+                    disabled={Boolean(t.seating?.enabled)}
+                    title={t.seating?.enabled ? 'Capacity comes from the seating layout' : 'Quantity'}
+                    required
+                  />
+                  <button
+                    className="btn danger small"
+                    type="button"
+                    onClick={() => removeTier(i)}
+                    disabled={form.tiers.length === 1 || t.sold > 0}
+                    title={t.sold > 0 ? 'Tickets already sold for this tier' : 'Remove tier'}
+                  >
+                    ✕
+                  </button>
+                </div>
+                <div className="tier-seating-row">
+                  <label className="check-inline">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(t.seating?.enabled)}
+                      disabled={t.sold > 0 && !t.seating?.enabled}
+                      onChange={(e) =>
+                        updateTier(i, { seating: { ...t.seating, enabled: e.target.checked } })
+                      }
+                    />
+                    <span>Assigned seating for this tier</span>
+                  </label>
+                  {t.seating?.enabled && (
+                    <>
+                      <label className="seating-num">
+                        <span>Rows</span>
+                        <input
+                          aria-label="Seat rows"
+                          type="number"
+                          min="1"
+                          max="50"
+                          value={t.seating.rows}
+                          onChange={(e) => updateTier(i, { seating: { ...t.seating, rows: e.target.value } })}
+                          required
+                        />
+                      </label>
+                      <label className="seating-num">
+                        <span>Seats / row</span>
+                        <input
+                          aria-label="Seats per row"
+                          type="number"
+                          min="1"
+                          max="50"
+                          value={t.seating.seatsPerRow}
+                          onChange={(e) =>
+                            updateTier(i, { seating: { ...t.seating, seatsPerRow: e.target.value } })
+                          }
+                          required
+                        />
+                      </label>
+                    </>
+                  )}
+                </div>
               </div>
             ))}
           </div>
