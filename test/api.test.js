@@ -9,6 +9,7 @@ process.env.DATA_DIR = tmpDir;
 process.env.ADMIN_PASSCODE = 'test-passcode';
 
 const { createApp } = await import('../server/app.js');
+const { signPayment, verifyPaymentSignature } = await import('../server/payments.js');
 
 let server;
 let base;
@@ -256,4 +257,64 @@ test('gate scan admits a pass once, then rejects duplicates and invalid codes', 
 
   const scans = await req(`/api/admin/events/${eventId}/scans`, { admin: 'test-passcode' });
   assert.equal(scans.data.scans.length, 2);
+});
+
+test('payments config lists Indian methods in INR and fails clearly when gateway is unconfigured', async () => {
+  const cfg = await req('/api/payments/config');
+  assert.equal(cfg.status, 200);
+  assert.equal(cfg.data.provider, 'razorpay');
+  assert.equal(cfg.data.currency, 'INR');
+  assert.equal(cfg.data.configured, false);
+  const ids = cfg.data.methods.map((m) => m.id);
+  for (const id of ['gpay', 'paytm', 'rupay', 'card']) assert.ok(ids.includes(id), `missing payment method ${id}`);
+  assert.deepEqual(cfg.data.requiredEnv, ['RAZORPAY_KEY_ID', 'RAZORPAY_KEY_SECRET']);
+
+  const events = (await req('/api/events')).data.events;
+  const ev = (await req(`/api/events/${events[0].id}`)).data.event;
+  const order = await req('/api/payments/order', {
+    method: 'POST',
+    body: {
+      eventId: ev.id,
+      tierId: ev.tiers[0].id,
+      quantity: 1,
+      name: 'Riya Sharma',
+      email: 'riya@example.com',
+      methodId: 'gpay',
+    },
+  });
+  assert.equal(order.status, 503);
+  assert.equal(order.data.code, 'payment_not_configured');
+
+  const badMethod = await req('/api/payments/order', {
+    method: 'POST',
+    body: {
+      eventId: ev.id,
+      tierId: ev.tiers[0].id,
+      quantity: 1,
+      name: 'Riya Sharma',
+      email: 'riya@example.com',
+      methodId: 'bitcoin',
+    },
+  });
+  assert.equal(badMethod.status, 400);
+});
+
+test('razorpay payment signature verification accepts valid and rejects tampered responses', () => {
+  const signature = signPayment({ orderId: 'order_ABC123', paymentId: 'pay_XYZ789', secret: 'test_secret' });
+  assert.equal(
+    verifyPaymentSignature({ orderId: 'order_ABC123', paymentId: 'pay_XYZ789', signature, secret: 'test_secret' }),
+    true
+  );
+  assert.equal(
+    verifyPaymentSignature({ orderId: 'order_ABC123', paymentId: 'pay_XYZ789', signature, secret: 'other_secret' }),
+    false
+  );
+  assert.equal(
+    verifyPaymentSignature({ orderId: 'order_OTHER', paymentId: 'pay_XYZ789', signature, secret: 'test_secret' }),
+    false
+  );
+  assert.equal(
+    verifyPaymentSignature({ orderId: 'order_ABC123', paymentId: 'pay_XYZ789', signature: '', secret: 'test_secret' }),
+    false
+  );
 });
