@@ -28,7 +28,7 @@ export default function Home() {
     <div className="page">
       <section className="hero">
         <div className="hero-text">
-          <span className="eyebrow">Live events · Movies · Concerts</span>
+          <span className="eyebrow">Live events · Movies · Concerts · Pay with UPI &amp; cards</span>
           <h1>Book your seat. Get your QR pass. Walk right in.</h1>
           <p>
             Pick an event, reserve your tickets in seconds and receive an instant QR pass for the gate. Staff scan
@@ -38,9 +38,6 @@ export default function Home() {
             <a className="btn primary" href="#events">
               Browse events
             </a>
-            <Link className="btn ghost" to="/admin">
-              Manage events
-            </Link>
           </div>
         </div>
         <div className="hero-art" aria-hidden="true">
@@ -80,7 +77,7 @@ export default function Home() {
         {error && <div className="alert error">{error}</div>}
         {!loading && !error && visible.length === 0 && (
           <div className="panel">
-            <p className="muted">No events listed yet. Add one from the admin dashboard.</p>
+            <p className="muted">No events listed yet. Please check back soon.</p>
           </div>
         )}
 

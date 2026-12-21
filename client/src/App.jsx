@@ -8,6 +8,7 @@ import Gate from './pages/Gate.jsx';
 
 export default function App() {
   const location = useLocation();
+  const staffArea = location.pathname.startsWith('/admin') || location.pathname.startsWith('/gate');
   return (
     <div className="app">
       <header className="topbar">
@@ -18,11 +19,17 @@ export default function App() {
           </span>
         </Link>
         <nav className="nav">
-          <NavLink to="/" end>
-            Events
-          </NavLink>
-          <NavLink to="/admin">Admin</NavLink>
-          <NavLink to="/gate">Gate Scanner</NavLink>
+          {staffArea ? (
+            <>
+              <NavLink to="/admin">Admin</NavLink>
+              <NavLink to="/gate">Gate Scanner</NavLink>
+              <Link to="/">Public site</Link>
+            </>
+          ) : (
+            <NavLink to="/" end>
+              Events
+            </NavLink>
+          )}
         </nav>
       </header>
       <main key={location.pathname} className="main">
@@ -37,7 +44,7 @@ export default function App() {
         </Routes>
       </main>
       <footer className="footer">
-        <span>GatePass · event ticketing with QR passes &amp; gate scanning</span>
+        <span>GatePass · event ticketing with QR passes, UPI &amp; card payments</span>
       </footer>
     </div>
   );

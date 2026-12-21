@@ -63,7 +63,14 @@ export function fmtDate(iso) {
   });
 }
 
+const inr = new Intl.NumberFormat('en-IN', {
+  style: 'currency',
+  currency: 'INR',
+  minimumFractionDigits: 0,
+  maximumFractionDigits: 2,
+});
+
 export function fmtMoney(n) {
   const v = Number(n) || 0;
-  return v === 0 ? 'Free' : `$${v.toFixed(v % 1 === 0 ? 0 : 2)}`;
+  return v === 0 ? 'Free' : inr.format(v);
 }

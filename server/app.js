@@ -318,6 +318,179 @@ export function createApp() {
     res.json({ ticket: await serializeTicket(db, ticket) });
   });
 
+  // ---- Public: payments (Razorpay — UPI / Google Pay / Paytm / RuPay & cards, INR) ----
+  app.get('/api/payments/config', (_req, res) => {
+    const { provider, currency, configured, keyId, methods, requiredEnv } = getPaymentConfig();
+    res.json({ provider, currency, configured, keyId, methods, requiredEnv });
+  });
+
+  app.post('/api/payments/order', async (req, res) => {
+    const body = req.body || {};
+    const eventId = String(body.eventId || '').trim();
+    const tierId = String(body.tierId || '').trim();
+    const name = String(body.name || '').trim();
+    const email = String(body.email || '').trim();
+    const quantity = Number(body.quantity);
+    const method = methodById(String(body.methodId || '').trim());
+
+    const errors = [];
+    if (name.length < 2 || name.length > 80) errors.push('Full name must be 2–80 characters');
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email) || email.length > 160) errors.push('A valid email is required');
+    if (!Number.isInteger(quantity) || quantity < 1 || quantity > 10) errors.push('Quantity must be between 1 and 10');
+    if (!method) errors.push('Select a payment method (Google Pay, Paytm, RuPay or card)');
+    if (errors.length) return res.status(400).json({ error: errors.join('. ') });
+
+    const config = getPaymentConfig();
+    if (!config.configured) {
+      return res.status(503).json({
+        error:
+          'Online payments are not enabled yet. Add RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET in Settings → Environment variables to enable Google Pay, Paytm, RuPay and card payments.',
+        code: 'payment_not_configured',
+        requiredEnv: REQUIRED_PAYMENT_ENV,
+      });
+    }
+
+    const db = readDb();
+    const event = db.events.find((e) => e.id === eventId);
+    if (!event) return res.status(404).json({ error: 'Event not found' });
+    const tier = event.tiers.find((t) => t.id === tierId);
+    if (!tier) return res.status(400).json({ error: 'Select a valid ticket tier' });
+    const remaining = tier.quantity - tierSold(db, event.id, tier.id);
+    if (remaining < quantity) {
+      return res.status(409).json({
+        error: remaining === 0 ? `"${tier.name}" is sold out` : `Only ${remaining} ticket(s) left for "${tier.name}"`,
+      });
+    }
+    const amountPaise = Math.round(tier.price * quantity * 100);
+    if (amountPaise <= 0) return res.status(400).json({ error: 'This ticket is free — no online payment is needed.' });
+    if (amountPaise < 100) return res.status(400).json({ error: 'Razorpay requires a minimum payment of ₹1.' });
+
+    const receipt = `GPR-${crypto.randomBytes(6).toString('hex').toUpperCase()}`;
+    try {
+      const order = await createRazorpayOrder({
+        amountPaise,
+        receipt,
+        notes: { eventId: event.id, tierId: tier.id, quantity: String(quantity), methodId: method.id },
+      });
+      res.status(201).json({
+        order: { id: order.id, amount: order.amount, currency: order.currency, receipt: order.receipt },
+        keyId: config.keyId,
+        provider: 'razorpay',
+        methodId: method.id,
+      });
+    } catch (err) {
+      res.status(err.status || 502).json({ error: err.message, code: err.code || 'razorpay_error' });
+    }
+  });
+
+  app.post('/api/payments/verify', async (req, res) => {
+    const body = req.body || {};
+    const orderId = String(body.razorpay_order_id || '').trim();
+    const paymentId = String(body.razorpay_payment_id || '').trim();
+    const signature = String(body.razorpay_signature || '').trim();
+    const eventId = String(body.eventId || '').trim();
+    const tierId = String(body.tierId || '').trim();
+    const name = String(body.name || '').trim();
+    const email = String(body.email || '').trim();
+    const quantity = Number(body.quantity);
+    const method = methodById(String(body.methodId || '').trim());
+
+    const config = getPaymentConfig();
+    if (!config.configured) {
+      return res.status(503).json({
+        error: 'Online payments are not enabled yet.',
+        code: 'payment_not_configured',
+        requiredEnv: REQUIRED_PAYMENT_ENV,
+      });
+    }
+    if (!orderId || !paymentId || !signature) {
+      return res.status(400).json({ error: 'Payment response is incomplete.', code: 'invalid_payment_response' });
+    }
+    const signatureOk = verifyPaymentSignature({
+      orderId,
+      paymentId,
+      signature,
+      secret: String(process.env.RAZORPAY_KEY_SECRET || '').trim(),
+    });
+    if (!signatureOk) {
+      return res.status(400).json({
+        error: 'Payment signature verification failed. No tickets were issued.',
+        code: 'invalid_signature',
+      });
+    }
+    if (
+      name.length < 2 ||
+      name.length > 80 ||
+      !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email) ||
+      !Number.isInteger(quantity) ||
+      quantity < 1 ||
+      quantity > 10 ||
+      !method
+    ) {
+      return res.status(400).json({ error: 'Booking details are invalid.' });
+    }
+
+    const existingDb = readDb();
+    const already = existingDb.bookings.find((b) => b.payment?.paymentId === paymentId);
+    if (already) {
+      return res.json({ booking: await serializeBooking(existingDb, already), alreadyProcessed: true });
+    }
+
+    let payment;
+    try {
+      payment = await fetchRazorpayPayment(paymentId);
+    } catch (err) {
+      return res.status(err.status || 502).json({ error: err.message, code: err.code || 'razorpay_error' });
+    }
+    if (payment?.order_id !== orderId) {
+      return res.status(400).json({ error: 'The payment does not belong to this order.', code: 'order_mismatch' });
+    }
+    if (!['captured', 'authorized'].includes(payment?.status)) {
+      return res
+        .status(400)
+        .json({ error: `Payment is not complete (status: ${payment?.status || 'unknown'}).`, code: 'payment_incomplete' });
+    }
+
+    const result = mutate((db) => {
+      const event = db.events.find((e) => e.id === eventId);
+      if (!event) return { status: 404, error: 'Event not found' };
+      const tier = event.tiers.find((t) => t.id === tierId);
+      if (!tier) return { status: 400, error: 'Select a valid ticket tier' };
+      const expectedAmount = Math.round(tier.price * quantity * 100);
+      if (payment.amount !== expectedAmount) {
+        return { status: 400, error: 'The paid amount does not match the ticket total.', code: 'amount_mismatch' };
+      }
+      const remaining = tier.quantity - tierSold(db, event.id, tier.id);
+      if (remaining < quantity) {
+        return {
+          status: 409,
+          error: `Those tickets were just sold out — keep payment ID ${paymentId} and contact support.`,
+        };
+      }
+      const booking = createBookingRecord(db, event, tier, {
+        name,
+        email,
+        quantity,
+        payment: {
+          status: 'paid',
+          provider: 'razorpay',
+          methodId: method.id,
+          methodLabel: method.label,
+          orderId,
+          paymentId,
+          amount: Math.round(tier.price * quantity * 100) / 100,
+          currency: 'INR',
+          paidAt: new Date().toISOString(),
+        },
+      });
+      return { status: 201, booking };
+    });
+
+    if (result.error) return res.status(result.status).json({ error: result.error, ...(result.code ? { code: result.code } : {}) });
+    const db = readDb();
+    res.json({ booking: await serializeBooking(db, result.booking) });
+  });
+
   // ---- Admin auth ----
   app.post('/api/admin/login', (req, res) => {
     const passcode = String(req.body?.passcode || '');
