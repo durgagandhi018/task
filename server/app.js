@@ -92,7 +92,8 @@ function validateEventInput(body) {
   if (title.length < 2 || title.length > 120) errors.push('Title must be 2–120 characters');
   if (venue.length < 2 || venue.length > 160) errors.push('Venue must be 2–160 characters');
   if (description.length > 2000) errors.push('Description is too long (max 2000 chars)');
-  if (!dateRaw || Number.isNaN(parsed.getTime())) errors.push('A valid date and time is required');
+  const dateValid = Boolean(dateRaw) && !Number.isNaN(parsed.getTime());
+  if (!dateValid) errors.push('A valid date and time is required');
 
   const rawTiers = Array.isArray(body.tiers) ? body.tiers : [];
   const tiers = [];
@@ -124,7 +125,7 @@ function validateEventInput(body) {
       venue,
       description,
       theme,
-      date: parsed.toISOString(),
+      date: dateValid ? parsed.toISOString() : '',
       tiers,
     },
   };
