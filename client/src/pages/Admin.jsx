@@ -460,6 +460,7 @@ export default function Admin() {
                     <tr>
                       <th>Reference</th>
                       <th>Attendee</th>
+                      <th>Seats</th>
                       <th>Tickets</th>
                       <th>Total</th>
                       <th>Booked</th>
@@ -473,6 +474,19 @@ export default function Admin() {
                         <td>
                           <div>{b.name}</div>
                           <div className="muted small">{b.email}</div>
+                        </td>
+                        <td>
+                          {b.seats?.length ? (
+                            <div className="token-list">
+                              {b.seats.map((s) => (
+                                <span key={s.id} className="pill mono">
+                                  {s.label}
+                                </span>
+                              ))}
+                            </div>
+                          ) : (
+                            <span className="muted">{b.quantity} general</span>
+                          )}
                         </td>
                         <td>{b.quantity}</td>
                         <td>{fmtMoney(b.total)}</td>

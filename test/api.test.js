@@ -131,10 +131,13 @@ test('booking creates QR passes and enforces tier capacity', async () => {
 
   const booking = await req(`/api/events/${ev.id}/bookings`, {
     method: 'POST',
-    body: { name: 'Ada Lovelace', email: 'ada@example.com', tierId: tier.id, quantity: 2 },
+    body: { name: 'Ada Lovelace', email: 'ada@example.com', phone: '+919876543210', tierId: tier.id, quantity: 2 },
   });
   assert.equal(booking.status, 201);
   assert.equal(booking.data.booking.tickets.length, 2);
+  assert.equal(booking.data.booking.payment.status, 'pay_at_venue');
+  assert.equal(booking.data.booking.whatsapp.status, 'not_configured');
+  assert.deepEqual(booking.data.booking.whatsapp.requiredEnv, ['WHATSAPP_ACCESS_TOKEN', 'WHATSAPP_PHONE_NUMBER_ID']);
   assert.equal(booking.data.booking.total, tier.price * 2);
   for (const t of booking.data.booking.tickets) {
     assert.match(t.token, /^[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$/);
@@ -160,21 +163,21 @@ test('booking creates QR passes and enforces tier capacity', async () => {
   // over-capacity is rejected
   const tooMany = await req(`/api/events/${ev.id}/bookings`, {
     method: 'POST',
-    body: { name: 'Ada Lovelace', email: 'ada@example.com', tierId: tier.id, quantity: 11 },
+    body: { name: 'Ada Lovelace', email: 'ada@example.com', phone: '+919876543210', tierId: tier.id, quantity: 11 },
   });
   assert.equal(tooMany.status, 400);
 
   // bad email rejected
   const badEmail = await req(`/api/events/${ev.id}/bookings`, {
     method: 'POST',
-    body: { name: 'Ada Lovelace', email: 'nope', tierId: tier.id, quantity: 1 },
+    body: { name: 'Ada Lovelace', email: 'nope', phone: '+919876543210', tierId: tier.id, quantity: 1 },
   });
   assert.equal(badEmail.status, 400);
 
   // unknown tier rejected
   const badTier = await req(`/api/events/${ev.id}/bookings`, {
     method: 'POST',
-    body: { name: 'Ada Lovelace', email: 'ada@example.com', tierId: 'tier_x', quantity: 1 },
+    body: { name: 'Ada Lovelace', email: 'ada@example.com', phone: '+919876543210', tierId: 'tier_x', quantity: 1 },
   });
   assert.equal(badTier.status, 400);
 
@@ -317,4 +320,122 @@ test('razorpay payment signature verification accepts valid and rejects tampered
     verifyPaymentSignature({ orderId: 'order_ABC123', paymentId: 'pay_XYZ789', signature: '', secret: 'test_secret' }),
     false
   );
+});
+
+
+test('seated tiers expose a seat map with temporary holds that block other users', async () => {
+  const create = await req('/api/admin/events', {
+    method: 'POST',
+    admin: 'test-passcode',
+    body: {
+      title: 'Seated Cinema Night',
+      category: 'Movie',
+      venue: 'Seat Test Cinema',
+      date: new Date(Date.now() + 86400000 * 5).toISOString(),
+      description: 'Assigned seating test event',
+      theme: 'noir',
+      tiers: [
+        { name: 'Balcony', price: 250, seating: { rows: 3, seatsPerRow: 4 } },
+        { name: 'General', price: 100, quantity: 20 },
+      ],
+    },
+  });
+  assert.equal(create.status, 201);
+  const event = create.data.event;
+  const seatedTier = event.tiers[0];
+  assert.deepEqual(seatedTier.seating, { rows: 3, seatsPerRow: 4 });
+  assert.equal(seatedTier.quantity, 12);
+
+  const initial = await req(`/api/events/${event.id}/seats?holder=alice-session`);
+  assert.equal(initial.status, 200);
+  assert.equal(initial.data.seatMap.seated, true);
+  const seats = initial.data.seatMap.tiers[0].seats;
+  assert.equal(seats.length, 12);
+  const seatA1 = seats.find((s) => s.label === 'A1');
+  const seatA2 = seats.find((s) => s.label === 'A2');
+  assert.ok(seatA1 && seatA2);
+  assert.equal(seatA1.status, 'available');
+
+  // Alice holds A1 for a limited time.
+  const hold = await req(`/api/events/${event.id}/seats/hold`, {
+    method: 'POST',
+    body: { holder: 'alice-session', seatIds: [seatA1.id] },
+  });
+  assert.equal(hold.status, 200);
+  assert.equal(hold.data.seatIds[0], seatA1.id);
+  assert.ok(new Date(hold.data.expiresAt).getTime() > Date.now());
+
+  // Bob sees A1 as held and cannot hold it.
+  const bobView = await req(`/api/events/${event.id}/seats?holder=bob-session`);
+  assert.equal(bobView.data.seatMap.tiers[0].seats.find((s) => s.id === seatA1.id).status, 'held');
+  const conflict = await req(`/api/events/${event.id}/seats/hold`, {
+    method: 'POST',
+    body: { holder: 'bob-session', seatIds: [seatA1.id] },
+  });
+  assert.equal(conflict.status, 409);
+  assert.equal(conflict.data.code, 'seat_taken');
+
+  // Bob cannot release Alice's hold.
+  await req(`/api/events/${event.id}/seats/release`, {
+    method: 'POST',
+    body: { holder: 'bob-session', seatIds: [seatA1.id] },
+  });
+  const afterBobRelease = await req(`/api/events/${event.id}/seats?holder=alice-session`);
+  assert.equal(afterBobRelease.data.seatMap.tiers[0].seats.find((s) => s.id === seatA1.id).status, 'mine');
+
+  // Booking without an active hold is rejected.
+  const noHold = await req(`/api/events/${event.id}/bookings`, {
+    method: 'POST',
+    body: {
+      name: 'Bob Builder',
+      email: 'bob@example.com',
+      phone: '+919812345678',
+      tierId: seatedTier.id,
+      holder: 'bob-session',
+      seatIds: [seatA2.id],
+    },
+  });
+  assert.equal(noHold.status, 409);
+  assert.equal(noHold.data.code, 'hold_expired');
+
+  // Alice books her held seat; it becomes sold with a seat label on the pass.
+  const booked = await req(`/api/events/${event.id}/bookings`, {
+    method: 'POST',
+    body: {
+      name: 'Alice Example',
+      email: 'alice@example.com',
+      phone: '+919876543210',
+      tierId: seatedTier.id,
+      holder: 'alice-session',
+      seatIds: [seatA1.id],
+    },
+  });
+  assert.equal(booked.status, 201);
+  assert.equal(booked.data.booking.quantity, 1);
+  assert.deepEqual(booked.data.booking.seats, [{ id: seatA1.id, label: 'A1' }]);
+  assert.equal(booked.data.booking.tickets[0].seatLabel, 'A1');
+  assert.equal(booked.data.booking.total, 250);
+
+  const soldView = await req(`/api/events/${event.id}/seats?holder=bob-session`);
+  assert.equal(soldView.data.seatMap.tiers[0].seats.find((s) => s.id === seatA1.id).status, 'sold');
+
+  // Alice holds A2 then explicitly releases it so Bob can take it.
+  await req(`/api/events/${event.id}/seats/hold`, {
+    method: 'POST',
+    body: { holder: 'alice-session', seatIds: [seatA2.id] },
+  });
+  await req(`/api/events/${event.id}/seats/release`, {
+    method: 'POST',
+    body: { holder: 'alice-session', seatIds: [seatA2.id] },
+  });
+  const bobHold = await req(`/api/events/${event.id}/seats/hold`, {
+    method: 'POST',
+    body: { holder: 'bob-session', seatIds: [seatA2.id] },
+  });
+  assert.equal(bobHold.status, 200);
+
+  // Admin event detail shows the seat labels on the confirmed booking.
+  const adminBookings = await req(`/api/admin/events/${event.id}/bookings`, { admin: 'test-passcode' });
+  assert.equal(adminBookings.status, 200);
+  assert.deepEqual(adminBookings.data.bookings[0].seats, [{ id: seatA1.id, label: 'A1' }]);
 });
